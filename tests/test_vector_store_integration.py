@@ -1,0 +1,73 @@
+"""Exercises the real Chroma store with fake embeddings, so no API key is needed."""
+
+import contextlib
+import importlib.util
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HAS_CHROMA = all(
+    importlib.util.find_spec(name)
+    for name in ("langchain_chroma", "langchain_google_genai")
+)
+
+
+@unittest.skipUnless(HAS_CHROMA, "vector store dependencies are not installed")
+class VectorStoreIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+        embeddings = DeterministicFakeEmbedding(size=32)
+        for module in ("code_retriever", "standards_retriever"):
+            for target, value in (
+                ("DB_DIR", self.root / "db"),
+                ("get_embeddings", lambda: embeddings),
+            ):
+                patcher = mock.patch(f"src.rag.{module}.{target}", value)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+
+    def write(self, relative_path: str, content: str) -> None:
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def test_same_file_context_is_found_by_github_style_path(self):
+        from src.rag.code_retriever import CodeRetriever
+
+        self.write("repo/src/app.py", "def handler():\n    return 1\n")
+        retriever = CodeRetriever()
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            retriever.index_repository(str(self.root / "repo"), "o/r")
+        context = retriever.get_relevant_context(
+            "handler", ".py", "o/r", file_path="src/app.py", changed_lines=[1]
+        )
+
+        self.assertIn("src/app.py", context)
+
+    def test_general_and_language_standards_are_both_retrieved(self):
+        from src.rag.standards_retriever import StandardsRetriever
+
+        self.write("standards/python_code_standards.md", "PYTHON RULE")
+        self.write("standards/clean_code_standards.md", "GENERAL RULE")
+        self.write("standards/instructions.md", "PROMPT ONLY")
+        retriever = StandardsRetriever()
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            retriever.index_standards(str(self.root / "standards"), "o/r")
+        rules = retriever.get_relevant_rules("rule", ".py", "o/r")
+
+        self.assertIn("PYTHON RULE", rules)
+        self.assertIn("GENERAL RULE", rules)
+        self.assertNotIn("PROMPT ONLY", rules)
+
+
+if __name__ == "__main__":
+    unittest.main()
