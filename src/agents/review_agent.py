@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 import os
 
 from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import ValidationError
 
 from src.core.config import STANDARDS_DIR, load_settings
 from src.core.models import (
@@ -11,9 +11,11 @@ from src.core.models import (
     RetrievalContext,
     ReviewComment,
     VerificationDecision,
-    coerce_comment_payload,
 )
+from src.core.file_filters import should_skip_file
+from src.core.response_parser import ResponseParseError, extract_json, parse_comments
 from src.rag.code_retriever import CodeRetriever
+from src.rag.standards import REVIEWER_INSTRUCTIONS_FILE
 from src.rag.standards_retriever import StandardsRetriever
 
 
@@ -23,7 +25,7 @@ class PRReviewAgent:
         self.settings.require("gemini_api_key")
         self.llm = self._init_llm()
         self.repo_id = repo_id
-        self.instructions = self._load_standards_file("instructions.md")
+        self.instructions = self._load_standards_file(REVIEWER_INSTRUCTIONS_FILE)
         self.code_retriever = CodeRetriever()
         self.standards_retriever = StandardsRetriever()
 
@@ -40,15 +42,8 @@ class PRReviewAgent:
             return ""
         return path.read_text(encoding="utf-8")
 
-    def should_skip_file(self, file_path: str) -> bool:
-        skip_ext = [".md", ".css", ".scss", ".txt", ".json", ".yml", ".yaml"]
-        normalized = file_path.lower()
-        if "/tests/" in normalized or "\\tests\\" in normalized:
-            return True
-        return any(normalized.endswith(ext) for ext in skip_ext)
-
     def review_chunk(self, chunk: DiffChunk) -> list[ReviewComment]:
-        if self.should_skip_file(chunk.file_path):
+        if should_skip_file(chunk.file_path):
             return []
 
         file_ext = os.path.splitext(chunk.file_path)[1]
@@ -132,7 +127,7 @@ PR Diff:
 {self._format_chunk(chunk)}
 """
         response = self.llm.invoke(prompt)
-        return self._parse_comments(response.content)
+        return parse_comments(response.content)
 
     def _verify_comments(
         self, chunk: DiffChunk, comments: list[ReviewComment]
@@ -190,9 +185,9 @@ Generated comment:
 """
         response = self.llm.invoke(prompt)
         try:
-            payload = self._extract_json(response.content)
-            return VerificationDecision.model_validate(payload)
-        except Exception:
+            return VerificationDecision.model_validate(extract_json(response.content))
+        except (ResponseParseError, ValidationError):
+            # Unverifiable comments are dropped: precision matters more than recall.
             return VerificationDecision(
                 should_keep=False, confidence=0.0, reason="verification_failed"
             )
@@ -214,18 +209,3 @@ Generated comment:
                 f"{marker}{rendered_line_number if rendered_line_number is not None else '?'}: {line.content}"
             )
         return f"{chunk.header}\n" + "\n".join(formatted_lines)
-
-    def _parse_comments(self, content: str) -> list[ReviewComment]:
-        try:
-            payload = self._extract_json(content)
-            return coerce_comment_payload(payload)
-        except Exception:
-            return []
-
-    def _extract_json(self, content: str):
-        cleaned = content.strip()
-        if cleaned.startswith("```json"):
-            cleaned = cleaned.split("```json", 1)[1].rsplit("```", 1)[0].strip()
-        elif cleaned.startswith("```"):
-            cleaned = cleaned.split("```", 1)[1].rsplit("```", 1)[0].strip()
-        return json.loads(cleaned)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 LineType = Literal["added", "context", "removed"]
@@ -42,6 +42,11 @@ class ReviewComment(BaseModel):
     )
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
+    @field_validator("severity", "category", mode="before")
+    @classmethod
+    def _lowercase(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
     @property
     def rank_score(self) -> float:
         severity_weights = {"high": 3.0, "medium": 2.0, "low": 1.0}
@@ -56,10 +61,6 @@ class ReviewComment(BaseModel):
         ]
 
 
-class GeneratedCommentSet(BaseModel):
-    comments: list[ReviewComment] = Field(default_factory=list)
-
-
 class RetrievalContext(BaseModel):
     code_context: str
     standards_context: str
@@ -69,11 +70,3 @@ class VerificationDecision(BaseModel):
     should_keep: bool
     confidence: float = Field(ge=0.0, le=1.0)
     reason: str = ""
-
-
-def coerce_comment_payload(payload: Any) -> list[ReviewComment]:
-    if isinstance(payload, dict) and "comments" in payload:
-        return GeneratedCommentSet.model_validate(payload).comments
-    if isinstance(payload, list):
-        return [ReviewComment.model_validate(item) for item in payload]
-    return []
