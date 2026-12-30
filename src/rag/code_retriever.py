@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-from pathlib import Path
 
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
@@ -10,10 +9,11 @@ from langchain_core.documents import Document
 from src.core.config import DB_DIR, load_settings
 from src.rag.chunking import (
     build_chunked_documents,
-    dedupe_documents,
     format_retrieved_document,
     lexical_overlap_score,
     load_supported_source_files,
+    merge_context,
+    normalize_source_path,
     score_same_file_chunk,
     tokenize_for_retrieval,
 )
@@ -42,7 +42,7 @@ class CodeRetriever:
         docs_to_add: list[Document] = []
 
         for doc in docs:
-            source = _normalize_source(path, doc.metadata["source"])
+            source = normalize_source_path(path, doc.metadata["source"])
             seen_sources.add(source)
             ext = os.path.splitext(source)[1]
             content_hash = get_content_hash(doc.page_content)
@@ -86,32 +86,29 @@ class CodeRetriever:
         changed_lines: list[int] | None = None,
     ) -> str:
         lang = normalize_lang(file_ext)
-        results: list[Document] = []
 
+        same_file: list[Document] = []
         if file_path:
-            results.extend(
-                self._get_same_file_context(
-                    repo_id=repo_id,
-                    file_path=file_path,
-                    changed_lines=changed_lines or [],
-                )
+            same_file = self._get_same_file_context(
+                repo_id=repo_id,
+                file_path=file_path,
+                changed_lines=changed_lines or [],
             )
 
-        if self.settings.lexical_context_limit > 0:
-            results.extend(
-                self._get_lexical_context(
-                    query=query,
-                    repo_id=repo_id,
-                    lang=lang,
-                    limit=self.settings.lexical_context_limit,
-                )
-            )
-
-        results.extend(
-            self.db.similarity_search(
-                query, k=k, filter={"$and": [{"lang": lang}, {"repo_id": repo_id}]}
-            )
+        semantic = self.db.similarity_search(
+            query, k=k, filter={"$and": [{"lang": lang}, {"repo_id": repo_id}]}
         )
+
+        lexical: list[Document] = []
+        if self.settings.lexical_context_limit > 0:
+            lexical = self._get_lexical_context(
+                query=query,
+                repo_id=repo_id,
+                lang=lang,
+                limit=self.settings.lexical_context_limit,
+            )
+
+        results = merge_context([same_file, semantic, lexical], limit=k)
 
         if not results:
             results = self.db.similarity_search(query, k=2, filter={"repo_id": repo_id})
@@ -119,10 +116,7 @@ class CodeRetriever:
         if not results:
             return "No relevant code context found."
 
-        deduped_results = dedupe_documents(results)
-        return "\n---\n".join(
-            [format_retrieved_document(doc) for doc in deduped_results[:k]]
-        )
+        return "\n---\n".join(format_retrieved_document(doc) for doc in results)
 
     def _cleanup_deleted_sources(self, repo_id: str, seen_sources: set[str]) -> None:
         existing = self.db.get(where={"repo_id": repo_id})
@@ -199,10 +193,3 @@ class CodeRetriever:
             total_written += len(batch)
             sleep_between_batches()
         return total_written
-
-
-def _normalize_source(root_path: str, source: str) -> str:
-    try:
-        return str(Path(source).resolve().relative_to(Path(root_path).resolve()))
-    except ValueError:
-        return source
