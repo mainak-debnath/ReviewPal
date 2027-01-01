@@ -7,6 +7,11 @@ from langchain_chroma import Chroma
 
 from src.core.config import DB_DIR, load_settings
 from src.rag.indexing import batched, run_rate_limited_write, sleep_between_batches
+from src.rag.standards import (
+    build_standards_filter,
+    infer_standard_language,
+    is_standard_file,
+)
 from src.rag.vector_store import get_embeddings, normalize_lang
 
 
@@ -36,7 +41,7 @@ class StandardsRetriever:
         print(f"Checking standards for repo: {repo_id}")
 
         for file in os.listdir(path):
-            if file.startswith(".") or not file.endswith(".md"):
+            if not is_standard_file(file):
                 continue
 
             file_path = os.path.join(path, file)
@@ -94,13 +99,8 @@ class StandardsRetriever:
         lang = normalize_lang(file_ext)
 
         results = self.db.similarity_search(
-            query, k=k, filter={"$and": [{"lang": lang}, {"repo_id": repo_id}]}
+            query, k=k, filter=build_standards_filter(lang, repo_id)
         )
-
-        if not results:
-            results = self.db.similarity_search(
-                query, k=2, filter={"$and": [{"lang": "general"}, {"repo_id": repo_id}]}
-            )
 
         if not results:
             return "No relevant coding standards found."
@@ -122,14 +122,3 @@ class StandardsRetriever:
             total_written += len(batch)
             sleep_between_batches()
         return total_written
-
-
-def infer_standard_language(filename: str) -> str:
-    filename_lower = filename.lower()
-    if any(token in filename_lower for token in ["angular", "ts", "typescript"]):
-        return "typescript"
-    if any(token in filename_lower for token in ["csharp", "c#", "cs"]):
-        return "csharp"
-    if any(token in filename_lower for token in ["python", "py"]):
-        return "python"
-    return "general"

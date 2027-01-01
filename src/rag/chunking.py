@@ -177,6 +177,26 @@ def dedupe_documents(documents: list[Document]) -> list[Document]:
     return deduped
 
 
+def merge_context(groups: list[list[Document]], limit: int) -> list[Document]:
+    """
+    Fill the context budget by taking one document from each group in turn,
+    so that no single retrieval strategy can crowd out the others.
+    """
+    merged: list[Document] = []
+    for rank in range(max((len(group) for group in groups), default=0)):
+        merged.extend(group[rank] for group in groups if rank < len(group))
+        merged = dedupe_documents(merged)
+    return merged[:limit]
+
+
+def normalize_source_path(root_path: str, source: str) -> str:
+    """Return a repo-relative path with forward slashes, matching GitHub's format."""
+    try:
+        return Path(source).resolve().relative_to(Path(root_path).resolve()).as_posix()
+    except ValueError:
+        return Path(source).as_posix()
+
+
 def tokenize_for_retrieval(text: str) -> set[str]:
     return {
         token

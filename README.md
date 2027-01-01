@@ -179,6 +179,14 @@ python scripts/index_repo.py --path . --repo-id owner/repo-name --standards-path
 python src/pipeline/pipeline.py
 ```
 
+To print the review without posting it to GitHub:
+
+```bash
+python src/pipeline/pipeline.py --dry-run
+```
+
+See [design decisions](docs/DECISIONS.md) for the trade-offs behind the pipeline.
+
 ### 6. Run tests
 
 ```bash
