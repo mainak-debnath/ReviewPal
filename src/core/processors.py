@@ -36,6 +36,26 @@ def build_added_line_lookup(chunks: list[DiffChunk]) -> dict[str, set[int]]:
     return valid_lines_map
 
 
+def format_chunk(chunk: DiffChunk) -> str:
+    """Render a hunk for a prompt, with a line number on every line."""
+    formatted_lines = []
+    for line in chunk.lines:
+        marker = {
+            "added": "+",
+            "context": " ",
+            "removed": "-",
+        }[line.line_type]
+        rendered_line_number = (
+            line.new_line_number
+            if line.new_line_number is not None
+            else line.old_line_number
+        )
+        formatted_lines.append(
+            f"{marker}{rendered_line_number if rendered_line_number is not None else '?'}: {line.content}"
+        )
+    return f"{chunk.header}\n" + "\n".join(formatted_lines)
+
+
 def _parse_patch(filename: str, patch: str) -> list[DiffChunk]:
     parsed_chunks: list[DiffChunk] = []
     current_chunk: DiffChunk | None = None

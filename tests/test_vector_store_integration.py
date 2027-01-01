@@ -52,6 +52,29 @@ class VectorStoreIntegrationTests(unittest.TestCase):
 
         self.assertIn("src/app.py", context)
 
+    def test_agent_passes_retrieved_context_to_the_verifier(self):
+        from src.agents.review_agent import PRReviewAgent
+        from src.core.processors import chunk_diffs
+
+        self.write("repo/src/pricing.py", "class PricingService:\n    pass\n")
+        comment = '{"comments": [{"path": "src/app.py", "line": 1, "body": "x", "confidence": 0.9}]}'
+        keep = '{"should_keep": true, "confidence": 0.9}'
+        model = mock.Mock()
+        model.invoke.side_effect = [mock.Mock(content=comment), mock.Mock(content=keep)]
+        chunk = chunk_diffs(
+            [{"filename": "src/app.py", "patch": "@@ -0,0 +1,1 @@\n+total = 1\n"}]
+        )[0]
+
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "fake"}):
+            with mock.patch.object(PRReviewAgent, "_init_llm", return_value=model):
+                agent = PRReviewAgent(repo_id="o/r")
+            with contextlib.redirect_stdout(io.StringIO()):
+                agent.code_retriever.index_repository(str(self.root / "repo"), "o/r")
+            comments = agent.review_chunk(chunk)
+
+        self.assertEqual(1, len(comments))
+        self.assertIn("class PricingService", model.invoke.call_args_list[1].args[0])
+
     def test_general_and_language_standards_are_both_retrieved(self):
         from src.rag.standards_retriever import StandardsRetriever
 
