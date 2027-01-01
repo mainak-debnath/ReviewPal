@@ -75,6 +75,29 @@ class VectorStoreIntegrationTests(unittest.TestCase):
         self.assertEqual(1, len(comments))
         self.assertIn("class PricingService", model.invoke.call_args_list[1].args[0])
 
+    def test_quality_eval_runs_end_to_end(self):
+        from scripts.run_quality_eval import run
+        from src.agents.review_agent import PRReviewAgent
+
+        generated = '{"comments": [{"path": "src/checkout/pricing.py", "line": 12, "body": "Ignores quantity", "confidence": 0.9}]}'
+        keep = '{"should_keep": true, "confidence": 0.9}'
+        model = mock.Mock()
+        model.invoke.side_effect = lambda prompt: mock.Mock(
+            content=keep if "Generated comment:" in prompt else generated,
+            usage_metadata={"input_tokens": 100, "output_tokens": 10},
+        )
+        output = io.StringIO()
+
+        environment = {"GEMINI_API_KEY": "fake", "INDEXING_BATCH_SLEEP_MS": "0"}
+        with mock.patch.dict("os.environ", environment):
+            with mock.patch.object(PRReviewAgent, "_init_llm", return_value=model):
+                with contextlib.redirect_stdout(output):
+                    exit_code = run(self.root / "eval", kind="local", limit=1)
+
+        self.assertEqual(0, exit_code)
+        self.assertIn("| Bugs caught, same file | 1 of 1 |", output.getvalue())
+        self.assertIn("| Model calls | 2 |", output.getvalue())
+
     def test_general_and_language_standards_are_both_retrieved(self):
         from src.rag.standards_retriever import StandardsRetriever
 

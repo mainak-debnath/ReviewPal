@@ -25,6 +25,13 @@ other files can be checked. The lower of the two confidence scores is kept.
 **Cost:** longer verification prompts, and one doubtful score can block a real
 issue. The same model does both steps, so they can share blind spots.
 
+## Evaluation with seeded edits
+Each case edits one demo repository and is scored by place and keyword. Coding
+standards are left out so they cannot describe the bug.
+**Alternative:** a second model as judge, which costs more calls and needs checking
+itself. **Cost:** keyword matching can miscount, and 24 cases in one small project
+only reveal large differences.
+
 ## Hard limits on every review
 At most 20 diff sections of 200 lines are reviewed, with 5 candidate comments each
 going to verification. That caps a review at 120 model calls, not counting embeddings
