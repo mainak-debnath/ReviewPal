@@ -3,17 +3,17 @@ from __future__ import annotations
 import os
 
 from langchain_google_genai import ChatGoogleGenerativeAI
-from pydantic import ValidationError
 
+from src.agents.verifier import CommentVerifier
 from src.core.config import STANDARDS_DIR, load_settings
 from src.core.models import (
     DiffChunk,
     RetrievalContext,
     ReviewComment,
-    VerificationDecision,
 )
 from src.core.file_filters import should_skip_file
-from src.core.response_parser import ResponseParseError, extract_json, parse_comments
+from src.core.processors import format_chunk
+from src.core.response_parser import parse_comments
 from src.rag.code_retriever import CodeRetriever
 from src.rag.standards import REVIEWER_INSTRUCTIONS_FILE
 from src.rag.standards_retriever import StandardsRetriever
@@ -24,6 +24,7 @@ class PRReviewAgent:
         self.settings = load_settings()
         self.settings.require("gemini_api_key")
         self.llm = self._init_llm()
+        self.verifier = CommentVerifier(self.llm)
         self.repo_id = repo_id
         self.instructions = self._load_standards_file(REVIEWER_INSTRUCTIONS_FILE)
         self.code_retriever = CodeRetriever()
@@ -52,8 +53,7 @@ class PRReviewAgent:
 
         retrieval_context = self._build_retrieval_context(chunk, file_ext)
         generated_comments = self._generate_comments(chunk, retrieval_context)
-        verified_comments = self._verify_comments(chunk, generated_comments)
-        return verified_comments
+        return self.verifier.verify(chunk, retrieval_context, generated_comments)
 
     def _build_retrieval_context(
         self, chunk: DiffChunk, file_ext: str
@@ -124,88 +124,7 @@ Relevant Standards:
 {retrieval_context.standards_context}
 
 PR Diff:
-{self._format_chunk(chunk)}
+{format_chunk(chunk)}
 """
         response = self.llm.invoke(prompt)
         return parse_comments(response.content)
-
-    def _verify_comments(
-        self, chunk: DiffChunk, comments: list[ReviewComment]
-    ) -> list[ReviewComment]:
-        verified: list[ReviewComment] = []
-
-        for comment in comments:
-            target_line = next(
-                (
-                    line
-                    for line in chunk.added_lines
-                    if line.new_line_number == comment.line
-                ),
-                None,
-            )
-            if target_line is None:
-                continue
-
-            decision = self._verify_comment(chunk, target_line.content, comment)
-            if not decision.should_keep:
-                continue
-
-            verified.append(
-                comment.model_copy(
-                    update={"confidence": max(comment.confidence, decision.confidence)}
-                )
-            )
-
-        return verified
-
-    def _verify_comment(
-        self, chunk: DiffChunk, line_content: str, comment: ReviewComment
-    ) -> VerificationDecision:
-        prompt = f"""
-You are validating whether a generated review comment is accurate and worth posting.
-
-Return JSON only:
-{{
-  "should_keep": true,
-  "confidence": 0.0,
-  "reason": "short reason"
-}}
-
-Reject comments that are speculative, low-value, duplicate in spirit, or not clearly supported by the code.
-
-Target file: {chunk.file_path}
-Target line: {comment.line}
-Target content: {line_content}
-
-Diff:
-{self._format_chunk(chunk)}
-
-Generated comment:
-{comment.model_dump_json()}
-"""
-        response = self.llm.invoke(prompt)
-        try:
-            return VerificationDecision.model_validate(extract_json(response.content))
-        except (ResponseParseError, ValidationError):
-            # Unverifiable comments are dropped: precision matters more than recall.
-            return VerificationDecision(
-                should_keep=False, confidence=0.0, reason="verification_failed"
-            )
-
-    def _format_chunk(self, chunk: DiffChunk) -> str:
-        formatted_lines = []
-        for line in chunk.lines:
-            marker = {
-                "added": "+",
-                "context": " ",
-                "removed": "-",
-            }[line.line_type]
-            rendered_line_number = (
-                line.new_line_number
-                if line.new_line_number is not None
-                else line.old_line_number
-            )
-            formatted_lines.append(
-                f"{marker}{rendered_line_number if rendered_line_number is not None else '?'}: {line.content}"
-            )
-        return f"{chunk.header}\n" + "\n".join(formatted_lines)

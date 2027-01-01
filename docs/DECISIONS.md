@@ -19,6 +19,12 @@ Every generated comment gets a second model call, and unverifiable ones are
 dropped. Noisy reviewers get ignored. **Cost:** more model calls, and some real
 issues are lost.
 
+## The verifier sees what the generator saw
+It receives the same retrieved code and standards, so findings that depend on
+other files can be checked. The lower of the two confidence scores is kept.
+**Cost:** longer verification prompts, and one doubtful score can block a real
+issue. The same model does both steps, so they can share blind spots.
+
 ## Partial reviews are posted and marked incomplete
 If some diff sections fail (for example on a rate limit), the successful comments
 are posted, the review says it is incomplete, and the run exits non-zero.
