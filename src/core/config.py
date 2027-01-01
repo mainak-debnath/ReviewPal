@@ -28,6 +28,19 @@ class Settings(BaseModel):
     max_workers: int = Field(
         default_factory=lambda: int(os.getenv("MAX_REVIEW_WORKERS", "4")), ge=1, le=16
     )
+    max_sections_per_pr: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_SECTIONS_PER_PR", "20")), ge=1, le=500
+    )
+    max_lines_per_section: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_LINES_PER_SECTION", "200")),
+        ge=20,
+        le=2000,
+    )
+    max_comments_per_section: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_COMMENTS_PER_SECTION", "5")),
+        ge=1,
+        le=50,
+    )
     generation_context_limit: int = Field(
         default_factory=lambda: int(os.getenv("REVIEW_CONTEXT_RESULTS", "4")), ge=1, le=10
     )

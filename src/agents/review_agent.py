@@ -11,7 +11,6 @@ from src.core.models import (
     RetrievalContext,
     ReviewComment,
 )
-from src.core.file_filters import should_skip_file
 from src.core.processors import format_chunk
 from src.core.response_parser import parse_comments
 from src.rag.code_retriever import CodeRetriever
@@ -44,16 +43,16 @@ class PRReviewAgent:
         return path.read_text(encoding="utf-8")
 
     def review_chunk(self, chunk: DiffChunk) -> list[ReviewComment]:
-        if should_skip_file(chunk.file_path):
-            return []
-
         file_ext = os.path.splitext(chunk.file_path)[1]
         if not chunk.added_lines:
             return []
 
         retrieval_context = self._build_retrieval_context(chunk, file_ext)
-        generated_comments = self._generate_comments(chunk, retrieval_context)
-        return self.verifier.verify(chunk, retrieval_context, generated_comments)
+        candidates = self._generate_comments(chunk, retrieval_context)
+        # Each candidate costs a verification call, so only the strongest go on.
+        candidates.sort(key=lambda comment: comment.rank_score, reverse=True)
+        candidates = candidates[: self.settings.max_comments_per_section]
+        return self.verifier.verify(chunk, retrieval_context, candidates)
 
     def _build_retrieval_context(
         self, chunk: DiffChunk, file_ext: str

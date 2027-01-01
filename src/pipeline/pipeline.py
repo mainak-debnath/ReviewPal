@@ -3,15 +3,19 @@ from __future__ import annotations
 import argparse
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 from src.core.config import Settings, load_settings
 from src.core.deduplication import drop_already_posted
+from src.core.file_filters import should_skip_file
+from src.core.limits import apply_limits, unique
 from src.core.models import DiffChunk, ReviewComment
 from src.core.processors import chunk_diffs
 from src.core.validator import validate_comments
 from src.infra.github_client import GitHubClient
+
+MAX_LISTED_FILES = 10
 
 
 class ChunkReviewer(Protocol):
@@ -23,6 +27,8 @@ class ReviewResult:
     comments: list[ReviewComment]
     total_chunks: int
     failed_chunks: int
+    # Files left out on purpose, because of a limit. Not a failure.
+    not_fully_reviewed: list[str] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -30,13 +36,21 @@ class ReviewResult:
 
     @property
     def summary(self) -> str:
-        if self.complete:
-            return "AI Code Review"
-        return (
-            "AI Code Review (incomplete: "
-            f"{self.failed_chunks} of {self.total_chunks} diff sections "
-            "could not be reviewed)"
-        )
+        lines = ["AI Code Review"]
+        if not self.complete:
+            lines = [
+                "AI Code Review (incomplete: "
+                f"{self.failed_chunks} of {self.total_chunks} diff sections "
+                "could not be reviewed)"
+            ]
+        if self.not_fully_reviewed:
+            shown = self.not_fully_reviewed[:MAX_LISTED_FILES]
+            lines.append("\nNot fully reviewed because of size limits:")
+            lines.extend(f"- `{path}`" for path in shown)
+            hidden = len(self.not_fully_reviewed) - len(shown)
+            if hidden:
+                lines.append(f"- and {hidden} more")
+        return "\n".join(lines)
 
 
 class ReviewPipeline:
@@ -48,7 +62,16 @@ class ReviewPipeline:
         self.reviewer = reviewer
 
     def run(self, dry_run: bool = False) -> ReviewResult:
-        chunks = chunk_diffs(self.github.fetch_pr_files())
+        files = [
+            file
+            for file in self.github.fetch_pr_files()
+            if not should_skip_file(file["filename"])
+        ]
+        chunks, over_limit = apply_limits(
+            chunk_diffs(files),
+            max_lines=self.settings.max_lines_per_section,
+            max_sections=self.settings.max_sections_per_pr,
+        )
         print(f"Reviewing {len(chunks)} diff sections...")
 
         comments, failed = self._review(chunks)
@@ -60,11 +83,15 @@ class ReviewPipeline:
             comments=drop_already_posted(valid, chunks, existing),
             total_chunks=len(chunks),
             failed_chunks=failed,
+            not_fully_reviewed=unique(
+                [file["filename"] for file in files if _patch_omitted(file)]
+                + over_limit
+            ),
         )
 
         if dry_run:
             _print_result(result)
-        elif result.comments:
+        elif result.comments or result.not_fully_reviewed:
             self.github.post_review(result.summary, result.comments)
             print(f"Posted {len(result.comments)} comments.")
         else:
@@ -93,6 +120,15 @@ class ReviewPipeline:
                     )
 
         return comments, failed
+
+
+def _patch_omitted(file: dict[str, Any]) -> bool:
+    """GitHub reports changed lines but leaves out the diff when it is too large."""
+    return (
+        not file.get("patch")
+        and file.get("changes", 0) > 0
+        and file.get("status") != "removed"
+    )
 
 
 def _print_result(result: ReviewResult) -> None:
