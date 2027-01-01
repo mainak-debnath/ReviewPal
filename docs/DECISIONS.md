@@ -25,6 +25,15 @@ other files can be checked. The lower of the two confidence scores is kept.
 **Cost:** longer verification prompts, and one doubtful score can block a real
 issue. The same model does both steps, so they can share blind spots.
 
+## Hard limits on every review
+At most 20 diff sections of 200 lines are reviewed, with 5 candidate comments each
+going to verification. That caps a review at 120 model calls, not counting embeddings
+and retries, whatever the PR size.
+Files left out are named in the posted review. Limits count sections rather than
+tokens because each section costs a request, which is the scarcer quota.
+**Cost:** files late in the PR's order are the ones cut, regardless of importance,
+and a long hunk may be split in the middle of a function.
+
 ## Partial reviews are posted and marked incomplete
 If some diff sections fail (for example on a rate limit), the successful comments
 are posted, the review says it is incomplete, and the run exits non-zero.

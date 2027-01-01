@@ -13,6 +13,10 @@ class ShouldSkipFileTests(unittest.TestCase):
             "Shop/OrderServiceTests.cs",
             "README.md",
             ".github/workflows/ci.yml",
+            "poetry.lock",
+            "web/app.min.js",
+            "api/orders_pb2.py",
+            "vendor/lib/client.py",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(should_skip_file(path))

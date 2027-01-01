@@ -45,9 +45,9 @@ class FakeReviewer:
         ]
 
 
-def run(fake, reviewer=None, dry_run=False):
+def run(fake, reviewer=None, dry_run=False, **settings):
     client = GitHubClient("token", "o/r", "1", transport=httpx.MockTransport(fake.handle))
-    pipeline = ReviewPipeline(Settings(), client, reviewer or FakeReviewer())
+    pipeline = ReviewPipeline(Settings(**settings), client, reviewer or FakeReviewer())
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         return pipeline.run(dry_run=dry_run)
 
@@ -69,6 +69,31 @@ class ReviewPipelineTests(unittest.TestCase):
 
         self.assertFalse(result.complete)
         self.assertIn("incomplete: 1 of 2", fake.reviews[0]["body"])
+
+    def test_files_over_the_limit_are_named_in_the_review(self):
+        fake = FakeGitHub(files=("src/a.py", "src/b.py"))
+
+        result = run(fake, max_sections_per_pr=1)
+
+        self.assertTrue(result.complete)
+        self.assertEqual(["src/b.py"], result.not_fully_reviewed)
+        self.assertIn("`src/b.py`", fake.reviews[0]["body"])
+
+    def test_a_file_too_large_for_github_to_diff_is_reported(self):
+        fake = FakeGitHub(files=())
+        fake.files = [{"filename": "src/huge.py", "changes": 9000, "status": "added"}]
+
+        run(fake)
+
+        self.assertIn("`src/huge.py`", fake.reviews[0]["body"])
+
+    def test_skipped_files_do_not_use_up_the_limit(self):
+        fake = FakeGitHub(files=("poetry.lock", "src/a.py"))
+
+        result = run(fake, max_sections_per_pr=1)
+
+        self.assertEqual(["src/a.py"], [c.path for c in result.comments])
+        self.assertEqual([], result.not_fully_reviewed)
 
     def test_dry_run_posts_nothing(self):
         fake = FakeGitHub()

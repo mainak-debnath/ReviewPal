@@ -41,8 +41,8 @@ class GitHubClient:
         )
 
     def fetch_pr_files(self) -> list[dict[str, Any]]:
-        """Files changed by the PR. Binary and oversized files have no patch."""
-        return [item for item in self._get_all("/files") if item.get("patch")]
+        """Files changed by the PR. GitHub omits the patch for binary and huge ones."""
+        return self._get_all("/files")
 
     def fetch_review_comments(self) -> list[dict[str, Any]]:
         return self._get_all("/comments")
