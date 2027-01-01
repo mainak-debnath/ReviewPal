@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from pathlib import Path
+import os
 import re
+from pathlib import Path
 
 from langchain_core.documents import Document
 
@@ -11,8 +12,9 @@ EXCLUDED_DIRECTORIES = {
     "node_modules",
     "dist",
     "build",
-    ".git",
     "venv",
+    "vendor",
+    "site-packages",
     "__pycache__",
 }
 
@@ -103,23 +105,27 @@ def build_document(
 
 
 def load_supported_source_files(root_path: str) -> list[Document]:
-    root = Path(root_path)
     documents: list[Document] = []
 
-    for file_path in root.rglob("*"):
-        if not file_path.is_file():
-            continue
-        if file_path.suffix.lower() not in SUPPORTED_CODE_SUFFIXES:
-            continue
-        if any(part in EXCLUDED_DIRECTORIES for part in file_path.parts):
-            continue
-
-        documents.append(
-            Document(
-                page_content=file_path.read_text(encoding="utf-8"),
-                metadata={"source": str(file_path)},
-            )
+    for directory, subdirectories, filenames in os.walk(root_path):
+        # Pruned in place so that os.walk never descends into them. Only names
+        # below the root count: the repository itself may live under "build".
+        subdirectories[:] = sorted(
+            name
+            for name in subdirectories
+            if name not in EXCLUDED_DIRECTORIES and not name.startswith(".")
         )
+        for filename in sorted(filenames):
+            file_path = Path(directory, filename)
+            if file_path.suffix.lower() not in SUPPORTED_CODE_SUFFIXES:
+                continue
+            documents.append(
+                Document(
+                    # Replacing stray bytes keeps the rest of a legacy file usable.
+                    page_content=file_path.read_text(encoding="utf-8", errors="replace"),
+                    metadata={"source": str(file_path)},
+                )
+            )
 
     return documents
 
