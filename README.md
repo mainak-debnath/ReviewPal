@@ -70,6 +70,10 @@ The review flow processes a PR in stages:
 - [src/rag/standards_retriever.py](src/rag/standards_retriever.py) indexes and retrieves standards
 - [src/rag/indexing.py](src/rag/indexing.py) adds rate-limit-safe indexing helpers
 
+## Running a review in this repository
+
+Add the `review` label to a pull request. To review it again, remove the label and add it back.
+
 ## Demo proof
 
 The repository includes a Python sample codebase and PR scenarios specifically designed to demonstrate ReviewPal’s behavior.
