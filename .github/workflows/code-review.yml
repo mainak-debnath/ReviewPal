@@ -2,10 +2,12 @@ name: AI Code Review
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [labeled]
 
 jobs:
   review:
+    # Runs on request to save model quota. Re-add the label to review again.
+    if: github.event.label.name == 'review'
     runs-on: ubuntu-latest
 
     steps:
