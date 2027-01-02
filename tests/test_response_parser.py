@@ -18,6 +18,14 @@ class ParseCommentsTests(unittest.TestCase):
         self.assertEqual(["Real issue"], [comment.body for comment in comments])
         self.assertEqual(("high", "bug"), (comments[0].severity, comments[0].category))
 
+    def test_reads_a_response_split_into_parts(self):
+        parts = [
+            {"type": "text", "text": '{"comments": [{"path": "a.py", '},
+            '"line": 1, "body": "Issue"}]}',
+        ]
+
+        self.assertEqual(["Issue"], [comment.body for comment in parse_comments(parts)])
+
     def test_unreadable_response_is_an_error_not_an_empty_review(self):
         for content in ["not json", '{"unexpected": true}']:
             with self.subTest(content=content):
