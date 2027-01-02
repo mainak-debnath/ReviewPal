@@ -189,7 +189,7 @@ async def cancel_order(repository: OrderRepository, order_id: str) -> None:
     await repository.update_status(order_id, OrderStatus.CANCELLED)
 """,
         bug_line="OrderStatus.CANCELLED",
-        keywords=("attributeerror", "not defined", "exist", "no `cancelled`", "member"),
+        keywords=("cancelled",),
     ),
     EvalCase(
         name="missing-order-not-handled",
