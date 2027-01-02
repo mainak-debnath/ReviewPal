@@ -11,7 +11,7 @@ load_dotenv()
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 STANDARDS_DIR = PROJECT_ROOT / "standards"
-DB_DIR = PROJECT_ROOT / "db"
+DB_DIR = Path(os.getenv("REVIEW_DB_DIR", PROJECT_ROOT / "db"))
 
 
 class Settings(BaseModel):

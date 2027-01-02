@@ -1,0 +1,48 @@
+name: Review quality
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Cases to run
+        type: choice
+        options: [all, local, cross_file, clean]
+        default: cross_file
+      limit:
+        description: Maximum number of cases
+        type: number
+        default: 5
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run evaluation
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          KIND: ${{ inputs.kind }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          options=(--limit "$LIMIT")
+          if [ "$KIND" != "all" ]; then options+=(--kind "$KIND"); fi
+          # Publish the report even when some cases could not run.
+          status=0
+          python scripts/run_quality_eval.py "${options[@]}" | tee report.md || status=$?
+          sed -n '/^## Review quality/,$p' report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status

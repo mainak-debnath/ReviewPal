@@ -4,7 +4,7 @@ import os
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from src.agents.verifier import CommentVerifier
+from src.agents.verifier import CommentVerifier, LanguageModel
 from src.core.config import STANDARDS_DIR, load_settings
 from src.core.models import (
     DiffChunk,
@@ -19,15 +19,21 @@ from src.rag.standards_retriever import StandardsRetriever
 
 
 class PRReviewAgent:
-    def __init__(self, repo_id: str):
+    def __init__(
+        self,
+        repo_id: str,
+        llm: LanguageModel | None = None,
+        code_retriever: CodeRetriever | None = None,
+        standards_retriever: StandardsRetriever | None = None,
+    ):
         self.settings = load_settings()
         self.settings.require("gemini_api_key")
-        self.llm = self._init_llm()
+        self.llm = llm or self._init_llm()
         self.verifier = CommentVerifier(self.llm)
         self.repo_id = repo_id
         self.instructions = self._load_standards_file(REVIEWER_INSTRUCTIONS_FILE)
-        self.code_retriever = CodeRetriever()
-        self.standards_retriever = StandardsRetriever()
+        self.code_retriever = code_retriever or CodeRetriever()
+        self.standards_retriever = standards_retriever or StandardsRetriever()
 
     def _init_llm(self):
         return ChatGoogleGenerativeAI(
