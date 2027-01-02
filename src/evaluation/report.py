@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.core.models import ReviewComment
 from src.evaluation.metering import MeteredModel
 from src.evaluation.scoring import CaseResult, summarize
 
@@ -26,14 +27,26 @@ def render_report(results: list[CaseResult], usage: MeteredModel, model: str) ->
             f"| {len(result.other)} |"
         )
 
-    remarks = [(r.case.name, c) for r in results for c in r.other]
-    if remarks:
-        lines += ["", "### Comments to check by hand", ""]
-        lines += [
-            f"- **{name}**, line {comment.line}: {' '.join(comment.body.split())}"
-            for name, comment in remarks
-        ]
+    lines += _comment_section(
+        "Comments that counted as catches",
+        [(r.case.name, c) for r in results for c in r.matched],
+    )
+    lines += _comment_section(
+        "Other comments to check by hand",
+        [(r.case.name, c) for r in results for c in r.other],
+    )
     return "\n".join(lines)
+
+
+def _comment_section(
+    title: str, comments: list[tuple[str, ReviewComment]]
+) -> list[str]:
+    if not comments:
+        return []
+    return ["", f"### {title}", ""] + [
+        f"- **{name}**, line {comment.line}: {' '.join(comment.body.split())}"
+        for name, comment in comments
+    ]
 
 
 def _outcome(result: CaseResult) -> str:

@@ -5,6 +5,8 @@ from pathlib import Path
 from src.core.models import ReviewComment
 from src.core.processors import chunk_diffs
 from src.evaluation.cases import ALL_CASES, EvalCase
+from src.evaluation.metering import MeteredModel
+from src.evaluation.report import render_report
 from src.evaluation.scoring import (
     CaseResult,
     bug_line_number,
@@ -68,6 +70,17 @@ class ScoringTests(unittest.TestCase):
         )
 
         self.assertEqual((1, 1), summary["Bugs caught, same file"])
+
+    def test_report_shows_matched_and_other_comments(self):
+        result = score_case(
+            self.CASE, self.CHUNKS, [comment(2, "Zero slips by"), comment(2, "Rename")]
+        )
+
+        report = render_report([result], MeteredModel(None), "model")
+
+        catches, others = report.split("### Other comments")
+        self.assertIn("Zero slips by", catches)
+        self.assertIn("Rename", others)
 
 
 if __name__ == "__main__":
